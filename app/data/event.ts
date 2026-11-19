@@ -40,6 +40,18 @@ export const SPONSORS = {
     short: "GCST",
     logo: { src: "/gcst-logo.png", width: 1461, height: 446 },
   },
+  gadget: {
+    role: "Gadget partner",
+    name: "Zupiter",
+    short: "Zupiter",
+    logo: { src: "/zupiter-logo.png", width: 800, height: 592 },
+  },
+  beverage: {
+    role: "Beverage partner",
+    name: "Lemonzaaaaa Nimbu Pani",
+    short: "Nimbu Pani",
+    logo: { src: "/nimbu-pani-logo.png", width: 800, height: 610 },
+  },
 } as const;
 
 
