@@ -7,10 +7,11 @@ import toast, { Toaster } from "react-hot-toast";
 import { Dialog, DialogPanel, DialogTitle, Switch } from "@headlessui/react";
 import { withAdminAuth, type AdminAuthProps } from "../lib/auth/with-admin-auth";
 import { buttonClassName } from "../components/ui/button";
-import { inputClassName } from "../components/ui/form";
+import { Field, inputClassName } from "../components/ui/form";
+import { adminTeamEditSchema, type AdminTeamEdit } from "../lib/registration-schema";
 import { CloseIcon } from "../components/icons/ui-icons";
 import { cn } from "../lib/utils";
-import { EVENT } from "../data/event";
+import { EVENT, GRADES } from "../data/event";
 import type { PlayerRow, RegistrationStatus, TeamRow } from "../lib/types";
 
 const FILTERS = ["all", "pending", "verified", "rejected"] as const;
@@ -116,6 +117,47 @@ function AdminDashboard({ admin, supabase, signOut }: AdminAuthProps) {
     }
     setTeams((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
     return true;
+  }
+
+  /** Saves admin corrections. Returns an error message, or null on success. */
+  async function saveTeamDetails(id: string, edit: AdminTeamEdit): Promise<string | null> {
+    const { error } = await supabase.rpc("admin_update_team", {
+      p_team_id: id,
+      p_team: { team_name: edit.team_name, college: edit.college, transaction_id: edit.transaction_id },
+      p_players: edit.players,
+    });
+    if (error) {
+      if (error.message.includes("teams_team_name_key")) return "Another team already uses that name.";
+      if (error.message.includes("players_ff_uid_key")) return "One of these UIDs is already registered with another team.";
+      if (error.message.includes("not_admin")) return "Your account is not an admin.";
+      return error.message;
+    }
+    setTeams((prev) =>
+      prev.map((t) =>
+        t.id === id
+          ? {
+              ...t,
+              team_name: edit.team_name.trim(),
+              college: edit.college.trim(),
+              transaction_id: edit.transaction_id.trim() || null,
+              players: t.players.map((p) => {
+                const changed = edit.players.find((e) => e.id === p.id);
+                return changed
+                  ? {
+                      ...p,
+                      real_name: changed.real_name.trim(),
+                      ign: changed.ign.trim(),
+                      ff_uid: changed.ff_uid.trim(),
+                      grade: changed.grade,
+                      whatsapp: changed.whatsapp.trim(),
+                    }
+                  : p;
+              }),
+            }
+          : t,
+      ),
+    );
+    return null;
   }
 
   async function deleteTeam(team: TeamRow) {
@@ -337,6 +379,7 @@ function AdminDashboard({ admin, supabase, signOut }: AdminAuthProps) {
         supabase={supabase}
         onClose={() => setSelectedId(null)}
         onUpdate={updateTeam}
+        onSaveDetails={saveTeamDetails}
         onDelete={deleteTeam}
       />
     </div>
@@ -435,34 +478,23 @@ function LoadingRows() {
   );
 }
 
-function TeamDialog({
-  team,
-  supabase,
-  onClose,
-  onUpdate,
-  onDelete,
-}: {
-  team: TeamRow | null;
+type DetailsProps = {
   supabase: AdminAuthProps["supabase"];
   onClose: () => void;
   onUpdate: (id: string, patch: Partial<Pick<TeamRow, "status" | "admin_note">>) => Promise<boolean>;
+  onSaveDetails: (id: string, edit: AdminTeamEdit) => Promise<string | null>;
   onDelete: (team: TeamRow) => Promise<void>;
-}) {
+};
+
+function TeamDialog({ team, ...props }: DetailsProps & { team: TeamRow | null }) {
   return (
-    <Dialog open={Boolean(team)} onClose={onClose} className="relative z-50">
+    <Dialog open={Boolean(team)} onClose={props.onClose} className="relative z-50">
       <div className="fixed inset-0 bg-neutral-900/20 backdrop-blur-[2px]" aria-hidden="true" />
       <div className="fixed inset-0 flex justify-end p-0 sm:p-3">
         <DialogPanel className="flex h-full w-full max-w-3xl flex-col overflow-y-auto bg-white shadow-2xl shadow-black/10 ring-1 ring-black/5 sm:rounded-2xl">
           {team && (
             // Keyed so the note and screenshot reset when another team opens.
-            <TeamDetails
-              key={team.id}
-              team={team}
-              supabase={supabase}
-              onClose={onClose}
-              onUpdate={onUpdate}
-              onDelete={onDelete}
-            />
+            <TeamDetails key={team.id} team={team} {...props} />
           )}
         </DialogPanel>
       </div>
@@ -475,14 +507,10 @@ function TeamDetails({
   supabase,
   onClose,
   onUpdate,
+  onSaveDetails,
   onDelete,
-}: {
-  team: TeamRow;
-  supabase: AdminAuthProps["supabase"];
-  onClose: () => void;
-  onUpdate: (id: string, patch: Partial<Pick<TeamRow, "status" | "admin_note">>) => Promise<boolean>;
-  onDelete: (team: TeamRow) => Promise<void>;
-}) {
+}: DetailsProps & { team: TeamRow }) {
+  const [editing, setEditing] = useState(false);
   const [screenshotUrl, setScreenshotUrl] = useState<string | null>(null);
   const [idCardUrls, setIdCardUrls] = useState<Record<string, string>>({});
   const [note, setNote] = useState(team.admin_note ?? "");
@@ -537,13 +565,36 @@ function TeamDetails({
           </p>
           </div>
         </div>
-        <button type="button" onClick={onClose} aria-label="Close" className="rounded-[10px] p-2 transition-colors hover:bg-neutral-100">
-          <CloseIcon className="size-5 text-neutral-600" />
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {!editing && (
+            <button type="button" onClick={() => setEditing(true)} className={buttonClassName({ variant: "secondary", size: "sm" })}>
+              <PencilIcon className="size-3.5" />
+              Edit details
+            </button>
+          )}
+          <button type="button" onClick={onClose} aria-label="Close" className="rounded-[10px] p-2 transition-colors hover:bg-neutral-100">
+            <CloseIcon className="size-5 text-neutral-600" />
+          </button>
+        </div>
       </div>
 
       <div className="dots-x mx-6" aria-hidden="true" />
 
+      {editing ? (
+        <EditTeamForm
+          team={team}
+          onCancel={() => setEditing(false)}
+          onSave={async (edit) => {
+            const error = await onSaveDetails(team.id, edit);
+            if (!error) {
+              toast.success("Changes saved");
+              setEditing(false);
+            }
+            return error;
+          }}
+        />
+      ) : (
+      <>
       <div className="space-y-10 px-6 py-8">
         <section>
           <h3 className="text-base font-semibold tracking-tight text-neutral-800">Players</h3>
@@ -657,7 +708,139 @@ function TeamDetails({
           </button>
         </div>
       </div>
+      </>
+      )}
     </>
+  );
+}
+
+/** Admin form for correcting a team's text details. Photos stay as uploaded. */
+function EditTeamForm({
+  team,
+  onCancel,
+  onSave,
+}: {
+  team: TeamRow;
+  onCancel: () => void;
+  onSave: (edit: AdminTeamEdit) => Promise<string | null>;
+}) {
+  const [draft, setDraft] = useState<AdminTeamEdit>(() => ({
+    team_name: team.team_name,
+    college: team.college,
+    transaction_id: team.transaction_id ?? "",
+    players: team.players.map((p) => ({
+      id: p.id,
+      real_name: p.real_name,
+      ign: p.ign,
+      ff_uid: p.ff_uid,
+      grade: p.grade,
+      whatsapp: p.whatsapp,
+    })),
+  }));
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+
+  type PlayerField = "real_name" | "ign" | "ff_uid" | "grade" | "whatsapp";
+  const setPlayer = (index: number, field: PlayerField, value: string) =>
+    setDraft((d) => ({
+      ...d,
+      players: d.players.map((p, i) => (i === index ? { ...p, [field]: value } : p)),
+    }));
+  const errorText = (key: string) => (errors[key] ? <span className="text-red-600">{errors[key]}</span> : undefined);
+  const inputFor = (key: string) => cn(inputClassName, errors[key] && "ring-red-400 focus:ring-red-500");
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const parsed = adminTeamEditSchema.safeParse(draft);
+    if (!parsed.success) {
+      const next: Record<string, string> = {};
+      for (const issue of parsed.error.issues) next[issue.path.join(".")] ??= issue.message;
+      setErrors(next);
+      toast.error("Some fields need fixing.");
+      return;
+    }
+    setErrors({});
+    setSaving(true);
+    const error = await onSave(parsed.data);
+    setSaving(false);
+    if (error) toast.error(error, { duration: 6000 });
+  }
+
+  return (
+    <form onSubmit={submit} className="flex flex-1 flex-col">
+      <div className="space-y-10 px-6 py-8">
+        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <h3 className="text-base font-semibold tracking-tight text-neutral-800 sm:col-span-2">Team</h3>
+          <Field label="Team name" htmlFor="edit_team_name" hint={errorText("team_name")}>
+            <input id="edit_team_name" value={draft.team_name} maxLength={32} onChange={(e) => setDraft({ ...draft, team_name: e.target.value })} className={inputFor("team_name")} />
+          </Field>
+          <Field label="College" htmlFor="edit_college" hint={errorText("college")}>
+            <input id="edit_college" value={draft.college} maxLength={120} onChange={(e) => setDraft({ ...draft, college: e.target.value })} className={inputFor("college")} />
+          </Field>
+          <Field label="Transaction ID" htmlFor="edit_txn" hint={errorText("transaction_id")} className="sm:col-span-2">
+            <input id="edit_txn" value={draft.transaction_id} maxLength={60} onChange={(e) => setDraft({ ...draft, transaction_id: e.target.value })} className={cn(inputFor("transaction_id"), "font-mono")} />
+          </Field>
+        </section>
+
+        {draft.players.map((player, index) => {
+          const key = (field: PlayerField) => `players.${index}.${field}`;
+          const id = (field: PlayerField) => `edit_p${index}_${field}`;
+          return (
+            <section key={player.id} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <h3 className="flex items-center gap-2 text-base font-semibold tracking-tight text-neutral-800 sm:col-span-2">
+                Player {index + 1}
+                {index === 0 && (
+                  <span className="rounded-full bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand-700 ring-1 ring-brand-100">Leader</span>
+                )}
+              </h3>
+              <Field label="Real name" htmlFor={id("real_name")} hint={errorText(key("real_name"))}>
+                <input id={id("real_name")} value={player.real_name} onChange={(e) => setPlayer(index, "real_name", e.target.value)} className={inputFor(key("real_name"))} />
+              </Field>
+              <Field label="In-game name" htmlFor={id("ign")} hint={errorText(key("ign"))}>
+                <input id={id("ign")} value={player.ign} onChange={(e) => setPlayer(index, "ign", e.target.value)} className={inputFor(key("ign"))} />
+              </Field>
+              <Field label="Free Fire UID" htmlFor={id("ff_uid")} hint={errorText(key("ff_uid"))}>
+                <input id={id("ff_uid")} inputMode="numeric" value={player.ff_uid} onChange={(e) => setPlayer(index, "ff_uid", e.target.value.replace(/\D/g, ""))} className={cn(inputFor(key("ff_uid")), "font-mono")} />
+              </Field>
+              <Field label="WhatsApp" htmlFor={id("whatsapp")} hint={errorText(key("whatsapp"))}>
+                <input id={id("whatsapp")} type="tel" value={player.whatsapp} onChange={(e) => setPlayer(index, "whatsapp", e.target.value)} className={inputFor(key("whatsapp"))} />
+              </Field>
+              <Field label="Class" htmlFor={id("grade")} hint={errorText(key("grade"))}>
+                <select id={id("grade")} value={player.grade} onChange={(e) => setPlayer(index, "grade", e.target.value)} className={inputFor(key("grade"))}>
+                  {GRADES.map((g) => (
+                    <option key={g} value={g}>
+                      Class {g}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </section>
+          );
+        })}
+
+        <p className="text-sm text-neutral-500">
+          ID card photos and the payment screenshot stay as the team uploaded them.
+        </p>
+      </div>
+
+      <div className="sticky bottom-0 mt-auto flex items-center justify-end gap-2 border-t border-neutral-100 bg-white/90 px-6 py-4 backdrop-blur">
+        <button type="button" onClick={onCancel} disabled={saving} className={buttonClassName({ variant: "secondary" })}>
+          Cancel
+        </button>
+        <button type="submit" disabled={saving} className={buttonClassName()}>
+          {saving ? "Saving…" : "Save changes"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function PencilIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
+      <path d="M21.17 6.81a2.83 2.83 0 0 0-4-4L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5Z" />
+      <path d="m15 5 4 4" />
+    </svg>
   );
 }
 
