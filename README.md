@@ -48,6 +48,11 @@ If you ran `schema.sql` before 2026-11-07, run
 once. It deletes existing test registrations, adds `teams.college`, swaps the
 ID card number for an ID card photo and creates the `id-cards` bucket.
 
+If you ran `schema.sql` before 2026-11-19, also run
+[`supabase/migrations/20261119_admin_edit_team.sql`](supabase/migrations/20261119_admin_edit_team.sql).
+It adds `admin_update_team()`, which the dashboard's **Edit details** button
+uses to correct a team and its players in one transaction.
+
 ## How access is locked
 
 - **UI gate**: `withAdminAuth` ([`app/lib/auth/with-admin-auth.tsx`](app/lib/auth/with-admin-auth.tsx))
