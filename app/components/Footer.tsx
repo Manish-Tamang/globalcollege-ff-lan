@@ -74,7 +74,8 @@ export default function Footer() {
         <div className="mt-16 flex flex-col gap-4 text-sm text-neutral-500 sm:flex-row sm:items-center sm:justify-between">
           <p>
             © {new Date().getFullYear()} {EVENT.organiser} · Title sponsor {SPONSORS.title.short} · Powered by{" "}
-            {SPONSORS.poweredBy.short}
+            {SPONSORS.poweredBy.short} · Gadget partner {SPONSORS.gadget.short} · Beverage partner{" "}
+            {SPONSORS.beverage.short}
           </p>
           <a
             href="https://manishtamang.com/"
