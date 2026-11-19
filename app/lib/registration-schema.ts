@@ -63,3 +63,29 @@ export const registrationSchema = z
 
 export type PlayerInput = z.input<typeof playerSchema>;
 export type RegistrationInput = z.input<typeof registrationSchema>;
+
+/** What an admin can change on a submitted team (text fields only). */
+export const adminTeamEditSchema = z
+  .object({
+    team_name: teamNameSchema,
+    college: collegeSchema,
+    transaction_id: z.string().trim().max(60, "Transaction ID is too long"),
+    players: z
+      .array(playerSchema.omit({ consent: true }).extend({ id: z.string().uuid() }))
+      .length(4, "A team needs exactly 4 players"),
+  })
+  .superRefine((value, ctx) => {
+    const seen = new Map<string, number>();
+    value.players.forEach((player, index) => {
+      const first = seen.get(player.ff_uid);
+      if (first !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["players", index, "ff_uid"],
+          message: `Same UID as Player ${first + 1}`,
+        });
+      } else seen.set(player.ff_uid, index);
+    });
+  });
+
+export type AdminTeamEdit = z.input<typeof adminTeamEditSchema>;
