@@ -3,6 +3,7 @@ import Navbar from "./components/Navbar";
 import Footer from "./components/Footer";
 import { Hero } from "./components/landing/Hero";
 import { Stats } from "./components/landing/Stats";
+import { Partners } from "./components/landing/Partners";
 import { Format } from "./components/landing/Format";
 import { Points } from "./components/landing/Points";
 import { Eligibility } from "./components/landing/Eligibility";
@@ -22,6 +23,7 @@ export default async function Home() {
       <main>
         <Hero isRegistrationOpen={open} />
         <Stats />
+        <Partners />
         <Format />
         <Points />
         <Eligibility />
